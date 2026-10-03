@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TezLink | Yordam chaqiruvi</title>
+    <style>
+      body {
+        max-width: 36rem;
+        margin: 3rem auto;
+        padding: 0 1rem;
+        color: #172033;
+        font: 1rem/1.5 system-ui, sans-serif;
+      }
+      main {
+        padding: 1.5rem;
+        border: 1px solid #dce2ea;
+        border-radius: 1rem;
+      }
+      button {
+        padding: 0.75rem 1rem;
+        border: 0;
+        border-radius: 0.5rem;
+        background: #c62828;
+        color: white;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: wait;
+        opacity: 0.65;
+      }
+      #message {
+        min-height: 1.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Yordam chaqiruvi</h1>
+      <p id="message" role="status" aria-live="polite">Murojaat tekshirilmoqda...</p>
+      <p id="address"></p>
+      <button id="share-location" type="button" hidden>Joylashuvimni yuborish</button>
+    </main>
+    <script>
+      const token = window.location.pathname.split("/").filter(Boolean).at(-1);
+      const message = document.querySelector("#message");
+      const address = document.querySelector("#address");
+      const locationButton = document.querySelector("#share-location");
+      const statusLabels = {
+        waiting: "Joylashuvingiz kutilmoqda.",
+        located: "Joylashuvingiz qabul qilindi. Dispetcher brigada yuboradi.",
+        sent: "Brigada sizga yuborildi.",
+        accepted: "Brigada chaqiruvni qabul qildi va yo‘lda.",
+        arrived: "Brigada yetib keldi.",
+        closed: "Murojaat yopilgan."
+      };
+      let refreshTimer;
+
+      async function loadStatus() {
+        const response = await fetch(`/api/p/${encodeURIComponent(token)}/status`);
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.detail || "Murojaat ma’lumotini olib bo‘lmadi.");
+        }
+        message.textContent = statusLabels[data.status] || `Murojaat holati: ${data.status}`;
+        address.textContent = data.address_label ? `Manzil: ${data.address_label}` : "";
+        locationButton.hidden = data.status !== "waiting";
+        if (data.status === "closed" && refreshTimer) {
+          clearInterval(refreshTimer);
+        }
+      }
+
+      locationButton.addEventListener("click", () => {
+        if (!navigator.geolocation) {
+          message.textContent = "Brauzeringiz joylashuvni aniqlashni qo‘llab-quvvatlamaydi.";
+          return;
+        }
+        locationButton.disabled = true;
+        message.textContent = "Joylashuv aniqlanmoqda...";
+        navigator.geolocation.getCurrentPosition(async (position) => {
+          try {
+            const response = await fetch(`/api/p/${encodeURIComponent(token)}/location`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                lat: position.coords.latitude,
+                lng: position.coords.longitude,
+                accuracy: position.coords.accuracy
+              })
+            });
+            const data = await response.json();
+            if (!response.ok) {
+              throw new Error(data.detail || "Joylashuvni yuborib bo‘lmadi.");
+            }
+            await loadStatus();
+          } catch (error) {
+            message.textContent = error.message;
+            locationButton.disabled = false;
+          }
+        }, (error) => {
+          message.textContent = `Joylashuv olinmadi: ${error.message}`;
+          locationButton.disabled = false;
+        }, { enableHighAccuracy: true, timeout: 15000 });
+      });
+
+      loadStatus().catch((error) => {
+        message.textContent = error.message;
+        locationButton.hidden = true;
+      });
+      refreshTimer = setInterval(() => {
+        loadStatus().catch((error) => {
+          message.textContent = error.message;
+        });
+      }, 5000);
+    </script>
+  </body>
+</html>
