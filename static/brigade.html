@@ -1,13 +1,447 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="uz">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TezLink | Brigade</title>
-  </head>
-  <body>
-    <h1>Brigade placeholder</h1>
-    <p>Bu sahifa brigada/driver uchun placeholder HTML.</p>
-    <p>Real mobile/web interface keyinchalik shu yerga ulanadi.</p>
-  </body>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Haydovchi - TezLink</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+    <style>
+        body { font-family: sans-serif; margin: 0; padding: 0; background: #f4f4f9; display: flex; flex-direction: column; height: 100vh; }
+        header { background: #28a745; color: white; padding: 15px; font-size: 1.2rem; text-align: center; }
+        .container { padding: 15px; flex: 1; display: flex; flex-direction: column; }
+        .card { background: white; padding: 15px; margin-bottom: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        input { width: 100%; padding: 12px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; font-size: 16px; }
+        button { width: 100%; padding: 15px; border: none; border-radius: 5px; background: #007bff; color: white; font-size: 1.2rem; cursor: pointer; margin-bottom: 10px; }
+        button.btn-danger { background: #d9534f; }
+        button.btn-success { background: #28a745; }
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .hidden { display: none !important; }
+        #map { width: 100%; height: 300px; margin-bottom: 10px; border-radius: 8px; }
+        #banner { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 1000; }
+        #banner h1 { font-size: 2.5rem; color: #ffeb3b; text-align: center; }
+        #banner button { width: 80%; max-width: 300px; padding: 20px; font-size: 1.5rem; background: #28a745; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a { flex: 1; text-align: center; background: #17a2b8; color: white; text-decoration: none; padding: 12px; border-radius: 5px; min-width: 100px; }
+        #error-log { color: red; font-size: 0.9em; padding: 5px; text-align: center; font-weight: bold; }
+        #sim-label { position: fixed; top: 10px; right: 10px; background: red; color: white; padding: 5px 10px; font-weight: bold; border-radius: 5px; z-index: 9999; }
+    </style>
+</head>
+<body>
+    <div id="sim-label" class="hidden">SIMULYATSIYA</div>
+    <header>Haydovchi Paneli</header>
+    <div class="container" id="login-screen">
+        <div class="card">
+            <h2>Tizimga kirish</h2>
+            <input type="text" id="b-name" placeholder="Brigada nomi">
+            <input type="password" id="b-pin" placeholder="PIN kod (ixtiyoriy)">
+            <button id="btn-login">Kirish</button>
+            <div id="login-error" class="hidden"></div>
+        </div>
+    </div>
+
+    <div class="container hidden" id="main-screen">
+        <div id="error-log"></div>
+        <div id="status-card" class="card">
+            <h3 id="current-status">Kutilmoqda...</h3>
+            <p id="distance-info" style="font-weight:bold;"></p>
+        </div>
+        <div id="map-container" class="hidden">
+            <div id="map"></div>
+            <div class="nav-links" id="nav-links"></div>
+            <br>
+            <button id="btn-arrive" class="hidden">Yetib keldim</button>
+            <button id="btn-close" class="btn-danger hidden">Yakunlash</button>
+            <button id="btn-demo" class="hidden" style="background:#ffc107; color:black;">Demo: simulyatsiya</button>
+        </div>
+    </div>
+
+    <div id="banner" class="hidden">
+        <h1>YANGI CHAQIRUV!</h1>
+        <button id="btn-accept">Qabul qildim</button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+    <script>
+        let brigadeId = sessionStorage.getItem('brigade_id');
+        let pin = sessionStorage.getItem('X-Role-Pin') || '';
+        let currentCall = null;
+        let currentCallId = null;
+        let map, patientMarker, ownMarker, routeLayer;
+        let pingInterval, pollInterval, locationInterval;
+        let wakeLock = null;
+
+        let isSimulating = false;
+        let simFinished = false;
+        let lastSimLat = null;
+        let lastSimLng = null;
+
+        const statusNames = {
+            'waiting': 'Link kutilmoqda',
+            'located': 'Joylashuv keldi',
+            'sent': 'Sizga yuborildi',
+            'accepted': "Yo'lda",
+            'arrived': 'Yetib kelindi',
+            'closed': 'Yakunlandi'
+        };
+
+        const apiRequest = async (url, options = {}, showLog = true) => {
+            options.headers = options.headers || {};
+            options.headers['X-Role-Pin'] = pin;
+            if (options.body) {
+                options.headers['Content-Type'] = 'application/json';
+            }
+            try {
+                const res = await fetch(url, options);
+                if (!res.ok) {
+                    const data = await res.json().catch(()=>({}));
+                    throw new Error(data.detail || `Xato: ${res.status}`);
+                }
+                return await res.json();
+            } catch (e) {
+                if (showLog) document.getElementById('error-log').textContent = e.message;
+                throw e;
+            }
+        };
+
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (err) {}
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (wakeLock !== null && document.visibilityState === 'visible') {
+                requestWakeLock();
+            }
+        });
+
+        document.getElementById('btn-login').addEventListener('click', async () => {
+            const name = document.getElementById('b-name').value;
+            pin = document.getElementById('b-pin').value;
+            sessionStorage.setItem('X-Role-Pin', pin);
+            try {
+                const res = await apiRequest('/api/brigades/login', {
+                    method: 'POST',
+                    body: JSON.stringify({name: name})
+                });
+                brigadeId = res.brigade_id;
+                sessionStorage.setItem('brigade_id', brigadeId);
+                initMain();
+            } catch (e) {
+                const errDiv = document.getElementById('login-error');
+                errDiv.textContent = e.message;
+                errDiv.style.color = "red";
+                errDiv.classList.remove('hidden');
+            }
+        });
+
+        if (brigadeId) initMain();
+
+        function initMain() {
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('main-screen').classList.remove('hidden');
+            requestWakeLock();
+
+            if (!navigator.geolocation) {
+                document.getElementById('error-log').textContent = "Qurilmada GPS yo'q.";
+                return;
+            }
+
+            pingInterval = setInterval(sendPing, 5000);
+            sendPing();
+
+            pollInterval = setInterval(pollCalls, 3000);
+            pollCalls();
+        }
+
+        const geoOptions = { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 };
+
+        function sendPing() {
+            if (isSimulating) {
+                if (lastSimLat !== null && lastSimLng !== null) {
+                    apiRequest(`/api/brigades/${brigadeId}/ping`, {
+                        method: 'POST',
+                        body: JSON.stringify({lat: lastSimLat, lng: lastSimLng})
+                    }, false).catch(()=>{});
+                }
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+                try {
+                    await apiRequest(`/api/brigades/${brigadeId}/ping`, {
+                        method: 'POST',
+                        body: JSON.stringify({lat: pos.coords.latitude, lng: pos.coords.longitude})
+                    }, false);
+                    document.getElementById('error-log').textContent = '';
+                } catch(e) {}
+            }, (err) => {
+                document.getElementById('error-log').textContent = "GPS xatosi: ruxsat rad etildi (" + err.message + ")";
+            }, geoOptions);
+        }
+
+        async function pollCalls() {
+            try {
+                const calls = await apiRequest(`/api/calls?brigade_id=${brigadeId}`, {}, false);
+                const activeCall = calls.find(c => ['sent', 'accepted', 'arrived'].includes(c.status));
+
+                if (activeCall) {
+                    processCall(activeCall);
+                } else {
+                    clearState();
+                }
+            } catch(e) {}
+        }
+
+        function clearState() {
+            currentCall = null;
+            if (currentCallId !== null) {
+                currentCallId = null;
+                if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+                if (ownMarker) { map.removeLayer(ownMarker); ownMarker = null; }
+                document.getElementById('distance-info').textContent = '';
+                isSimulating = false;
+                simFinished = false;
+                document.getElementById('sim-label').classList.add('hidden');
+                document.getElementById('btn-demo').textContent = "Demo: simulyatsiya";
+                document.getElementById('btn-demo').disabled = false;
+            }
+            document.getElementById('current-status').textContent = "Kutilmoqda...";
+            document.getElementById('map-container').classList.add('hidden');
+            document.getElementById('banner').classList.add('hidden');
+            clearInterval(locationInterval);
+            locationInterval = null;
+        }
+
+        function processCall(call) {
+            if (call.id !== currentCallId) {
+                currentCallId = call.id;
+                if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+                if (ownMarker) { map.removeLayer(ownMarker); ownMarker = null; }
+                document.getElementById('distance-info').textContent = '';
+                isSimulating = false;
+                simFinished = false;
+                document.getElementById('sim-label').classList.add('hidden');
+                document.getElementById('btn-demo').textContent = "Demo: simulyatsiya";
+                document.getElementById('btn-demo').disabled = false;
+                if (map && call.lat && call.lng) {
+                    map.setView([call.lat, call.lng], 15);
+                }
+            }
+            currentCall = call;
+            const banner = document.getElementById('banner');
+            const mapCont = document.getElementById('map-container');
+
+            if (call.status === 'sent') {
+                banner.classList.remove('hidden');
+                mapCont.classList.add('hidden');
+                if (navigator.vibrate) navigator.vibrate([500, 200, 500]);
+            } else {
+                const wasHidden = mapCont.classList.contains('hidden');
+                banner.classList.add('hidden');
+                mapCont.classList.remove('hidden');
+
+                if (wasHidden) {
+                    setTimeout(() => { if (map) map.invalidateSize(); }, 200);
+                }
+
+                document.getElementById('current-status').textContent = `Holat: ${statusNames[call.status] || call.status}`;
+                if (call.route_distance_m !== null && call.route_distance_m !== undefined) {
+                    const d = call.route_distance_m;
+                    document.getElementById('distance-info').textContent = d < 1000 ? `Masofa: ${Math.round(d)} m` : `Masofa: ${(d/1000).toFixed(1)} km`;
+                }
+
+                if (!map) {
+                    map = L.map('map').setView([call.lat, call.lng], 15);
+                    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '&copy; OpenStreetMap contributors'}).addTo(map);
+                    patientMarker = L.marker([call.lat, call.lng]).bindPopup("Bemor").addTo(map);
+                } else {
+                    patientMarker.setLatLng([call.lat, call.lng]);
+                }
+
+                if (call.driver_lat && call.driver_lng) {
+                    if (!ownMarker) {
+                        ownMarker = L.marker([call.driver_lat, call.driver_lng], {
+                            icon: L.icon({
+                                iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+                                className: 'own-icon', iconAnchor: [12, 41]
+                            })
+                        }).addTo(map);
+                        document.querySelector('.own-icon').style.filter = 'hue-rotate(120deg)';
+                    } else {
+                        ownMarker.setLatLng([call.driver_lat, call.driver_lng]);
+                    }
+                }
+
+                if (call.route_geometry) {
+                    if (!routeLayer) {
+                        routeLayer = L.geoJSON(call.route_geometry, {style: {color: 'blue', weight: 4}}).addTo(map);
+                        map.fitBounds(routeLayer.getBounds(), {padding:[10,10]});
+                    } else {
+                        routeLayer.clearLayers();
+                        routeLayer.addData(call.route_geometry);
+                    }
+                }
+
+                document.getElementById('nav-links').innerHTML = `
+                    <a href="yandexnavi://build_route_on_map?lat_to=${call.lat}&lon_to=${call.lng}">Yandex</a>
+                    <a href="https://www.google.com/maps/dir/?api=1&destination=${call.lat},${call.lng}">Google</a>
+                    <a href="geo:${call.lat},${call.lng}">Geo</a>
+                `;
+
+                document.getElementById('btn-arrive').classList.toggle('hidden', call.status !== 'accepted');
+                document.getElementById('btn-demo').classList.toggle('hidden', call.status !== 'accepted');
+                document.getElementById('btn-close').classList.toggle('hidden', call.status !== 'arrived');
+
+                if (call.status === 'accepted' && !locationInterval && !isSimulating) {
+                    locationInterval = setInterval(sendDriverLocation, 5000);
+                    sendDriverLocation();
+                }
+            }
+        }
+
+        async function sendDriverLocation() {
+            if (!currentCall) return;
+            if (isSimulating) {
+                if (lastSimLat !== null && lastSimLng !== null) {
+                    apiRequest(`/api/calls/${currentCall.id}/driver-location`, {
+                        method: 'POST',
+                        body: JSON.stringify({lat: lastSimLat, lng: lastSimLng})
+                    }, false).catch(()=>{});
+                }
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+                try {
+                    await apiRequest(`/api/calls/${currentCall.id}/driver-location`, {
+                        method: 'POST',
+                        body: JSON.stringify({lat: pos.coords.latitude, lng: pos.coords.longitude})
+                    }, false);
+                } catch(e){}
+            }, ()=>{}, geoOptions);
+        }
+
+        document.getElementById('btn-accept').addEventListener('click', async () => {
+            if (currentCall) {
+                await apiRequest(`/api/calls/${currentCall.id}/accept`, {method: 'POST'});
+                document.getElementById('banner').classList.add('hidden');
+                pollCalls();
+            }
+        });
+
+        document.getElementById('btn-arrive').addEventListener('click', async () => {
+            if (currentCall) {
+                await apiRequest(`/api/calls/${currentCall.id}/arrive`, {method: 'POST'});
+                isSimulating = false;
+                simFinished = true;
+                clearInterval(locationInterval);
+                locationInterval = null;
+                document.getElementById('sim-label').classList.add('hidden');
+                pollCalls();
+            }
+        });
+
+        document.getElementById('btn-close').addEventListener('click', async () => {
+            if (currentCall) {
+                await apiRequest(`/api/calls/${currentCall.id}/close`, {method: 'POST'});
+                pollCalls();
+            }
+        });
+
+        function haversineDist(lat1, lon1, lat2, lon2) {
+            const R = 6371e3;
+            const p1 = lat1 * Math.PI/180;
+            const p2 = lat2 * Math.PI/180;
+            const dp = (lat2-lat1) * Math.PI/180;
+            const dl = (lon2-lon1) * Math.PI/180;
+            const a = Math.sin(dp/2) * Math.sin(dp/2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl/2) * Math.sin(dl/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        }
+
+        // SIMULATION LOGIC
+        document.getElementById('btn-demo').addEventListener('click', async () => {
+            if (!currentCall || isSimulating) return;
+            isSimulating = true;
+            simFinished = false;
+            clearInterval(locationInterval);
+            locationInterval = null;
+
+            const demoBtn = document.getElementById('btn-demo');
+            demoBtn.textContent = "SIMULYATSIYA KETMOQDA...";
+            demoBtn.disabled = true;
+            document.getElementById('sim-label').classList.remove('hidden');
+
+            lastSimLat = currentCall.lat - 0.008;
+            lastSimLng = currentCall.lng;
+            let routeCoords = null;
+
+            async function stepSim() {
+                if (!isSimulating || simFinished) return;
+
+                const SPEED = 25;
+                if (routeCoords !== null && routeCoords.length > 0) {
+                    const target = routeCoords[0]; // [lng, lat]
+                    let dTarget = haversineDist(lastSimLat, lastSimLng, target[1], target[0]);
+                    if (dTarget < SPEED) {
+                        lastSimLat = target[1];
+                        lastSimLng = target[0];
+                        routeCoords.shift();
+                    } else {
+                        let ratio = SPEED / dTarget;
+                        lastSimLat += (target[1] - lastSimLat) * ratio;
+                        lastSimLng += (target[0] - lastSimLng) * ratio;
+                    }
+                } else if (routeCoords !== null) {
+                    let dTarget = haversineDist(lastSimLat, lastSimLng, currentCall.lat, currentCall.lng);
+                    if (dTarget > SPEED) {
+                        let ratio = SPEED / dTarget;
+                        lastSimLat += (currentCall.lat - lastSimLat) * ratio;
+                        lastSimLng += (currentCall.lng - lastSimLng) * ratio;
+                    }
+                }
+
+                let distToPatient = haversineDist(lastSimLat, lastSimLng, currentCall.lat, currentCall.lng);
+                if (distToPatient < 30) {
+                    simFinished = true;
+                    demoBtn.textContent = "Simulyatsiya tugadi";
+                    document.getElementById('sim-label').classList.add('hidden');
+
+                    locationInterval = setInterval(sendDriverLocation, 5000);
+                    sendDriverLocation();
+                    return;
+                }
+
+                try {
+                    const res = await apiRequest(`/api/calls/${currentCall.id}/driver-location`, {
+                        method: 'POST',
+                        body: JSON.stringify({lat: lastSimLat, lng: lastSimLng})
+                    }, false);
+
+                    if (routeCoords === null) {
+                        if (res.route_geometry && res.route_geometry.coordinates && res.route_geometry.coordinates.length > 0) {
+                            routeCoords = [...res.route_geometry.coordinates];
+                        } else {
+                            routeCoords = [];
+                        }
+                    }
+
+                    await apiRequest(`/api/brigades/${brigadeId}/ping`, {
+                        method: 'POST',
+                        body: JSON.stringify({lat: lastSimLat, lng: lastSimLng})
+                    }, false).catch(()=>{});
+
+                } catch(e) {
+                    console.error(e);
+                }
+
+                if (isSimulating && !simFinished) {
+                    setTimeout(stepSim, 1000);
+                }
+            }
+
+            stepSim();
+        });
+    </script>
+</body>
 </html>

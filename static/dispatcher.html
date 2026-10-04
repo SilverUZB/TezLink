@@ -1,13 +1,363 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="uz">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TezLink | Dispatcher</title>
-  </head>
-  <body>
-    <h1>Dispatcher placeholder</h1>
-    <p>Bu sahifa dispatcher uchun placeholder HTML.</p>
-    <p>Real frontend keyinchalik shu yerga ulanadi.</p>
-  </body>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dispetcher - TezLink</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+    <style>
+        body { font-family: sans-serif; margin: 0; padding: 0; background: #f4f4f9; display: flex; flex-direction: column; height: 100vh; }
+        header { background: #007bff; color: white; padding: 15px; display: flex; justify-content: space-between; align-items: center; }
+        .container { display: flex; flex: 1; overflow: hidden; flex-direction: column; }
+        @media(min-width: 768px) { .container { flex-direction: row; } }
+        .panel { padding: 15px; overflow-y: auto; }
+        .left-panel { flex: 1; border-right: 1px solid #ddd; background: white; }
+        .right-panel { flex: 2; display: flex; flex-direction: column; }
+        .card { background: white; padding: 15px; margin-bottom: 10px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); cursor: pointer; border: 1px solid transparent; }
+        .card.active { border-color: #007bff; background: #f0f8ff; }
+        input, select { width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; font-size:16px;}
+        button { padding: 10px 15px; border: none; border-radius: 5px; background: #007bff; color: white; cursor: pointer; width: 100%; margin-bottom: 5px; font-size: 16px;}
+        button.btn-success { background: #28a745; }
+        button.btn-danger { background: #d9534f; }
+        .hidden { display: none !important; }
+        #map { flex: 1; min-height: 300px; border-radius: 8px; margin-top: 10px; }
+        .badge { display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 0.8em; color: white; }
+        .badge.waiting { background: #ffc107; color: black; }
+        .badge.located { background: #17a2b8; }
+        .badge.sent { background: #007bff; }
+        .badge.accepted { background: #28a745; }
+        .badge.arrived { background: #6f42c1; }
+        .badge.closed { background: #6c757d; }
+        #qr-container { text-align: center; margin-top: 15px; }
+        #qrcode { display: inline-block; padding: 10px; background: white; border-radius: 10px; margin-bottom: 10px; }
+        @media(min-width: 768px) { .mobile-only { display: none !important; } }
+        #top-error { background: #d9534f; color: white; padding: 10px; text-align: center; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="top-error" class="hidden"></div>
+    <header>
+        <div style="font-size:1.2rem; font-weight:bold;">Dispetcher Paneli</div>
+        <div>
+            <input type="password" id="d-pin" placeholder="PIN" style="width:100px; margin:0; padding:5px;">
+        </div>
+    </header>
+    <div class="container">
+        <div class="panel left-panel">
+            <h3>Yangi chaqiruv</h3>
+            <input type="text" id="c-phone" placeholder="Telefon (ixtiyoriy)">
+            <input type="text" id="c-address" placeholder="Manzil (ixtiyoriy)">
+            <button id="btn-create" class="btn-success">Yaratish</button>
+            <div id="new-call-info" class="hidden" style="background:#e9ecef; padding:10px; border-radius:5px; margin-top:10px;">
+                <p id="call-link" style="word-break: break-all; font-weight:bold;"></p>
+                <button id="btn-copy">Linkni nusxalash</button>
+                <a id="btn-sms" class="btn-success mobile-only" style="display:block; text-align:center; text-decoration:none; box-sizing:border-box; padding:10px; border-radius:5px; margin-top:5px; color:white;">SMS ochish</a>
+                <div id="qr-container">
+                    <p style="font-size:0.9em;">Demo rejimi: SMS o'rniga QR</p>
+                    <div id="qrcode"></div>
+                </div>
+            </div>
+
+            <hr>
+            <h3>Chaqiruvlar ro'yxati</h3>
+            <div id="calls-list"></div>
+        </div>
+        <div class="panel right-panel">
+            <div id="call-details" class="hidden" style="display:flex; flex-direction:column; height:100%;">
+                <h3 id="cd-title"></h3>
+                <div id="cd-info" style="line-height:1.5;"></div>
+                <div id="cd-actions" style="margin-top:10px; margin-bottom:10px;">
+                    <div id="dispatch-area" class="hidden" style="display:flex; gap:10px; margin-bottom:10px;">
+                        <select id="brigade-select"></select>
+                        <button id="btn-dispatch" style="width:auto;">Brigadaga yubor</button>
+                    </div>
+                    <button id="btn-close" class="btn-danger" style="width:auto;">Yakunlash / Bekor qilish</button>
+                </div>
+                <div id="map"></div>
+            </div>
+            <div id="no-call-selected" style="text-align:center; padding:50px; color:#666;">
+                Chaqiruvni tanlang
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script>
+        const pinInput = document.getElementById('d-pin');
+        pinInput.value = sessionStorage.getItem('X-Role-Pin') || '';
+        pinInput.addEventListener('change', () => sessionStorage.setItem('X-Role-Pin', pinInput.value));
+
+        let calls = [];
+        let brigades = [];
+        let selectedCallId = null;
+        let map, patientMarker, driverMarker, routeLayer;
+        let prevBrigadesStr = '';
+        let driverWasPresent = false;
+
+        const statusNames = {
+            'waiting': 'Link kutilmoqda',
+            'located': 'Joylashuv keldi',
+            'sent': 'Brigadaga yuborildi',
+            'accepted': "Brigada yo'lda",
+            'arrived': 'Brigada yetib keldi',
+            'closed': 'Yakunlandi'
+        };
+
+        const apiRequest = async (url, options = {}, showAlertOnError = false) => {
+            options.headers = options.headers || {};
+            options.headers['X-Role-Pin'] = sessionStorage.getItem('X-Role-Pin') || '';
+            if (options.body) options.headers['Content-Type'] = 'application/json';
+            try {
+                const res = await fetch(url, options);
+                if (!res.ok) {
+                    const data = await res.json().catch(()=>({}));
+                    const msg = data.detail || `Xato: ${res.status}`;
+                    if (showAlertOnError) alert(msg);
+                    throw {status: res.status, detail: msg};
+                }
+                return await res.json();
+            } catch (e) {
+                if (!e.status) e = {status: 0, detail: e.message};
+                throw e;
+            }
+        };
+
+        document.getElementById('btn-create').addEventListener('click', async () => {
+            const phone = document.getElementById('c-phone').value;
+            const address = document.getElementById('c-address').value;
+            try {
+                const res = await apiRequest('/api/calls', {
+                    method: 'POST',
+                    body: JSON.stringify({phone, address_text: address})
+                }, true);
+                document.getElementById('new-call-info').classList.remove('hidden');
+                document.getElementById('call-link').textContent = res.link;
+
+                document.getElementById('btn-copy').onclick = async () => {
+                    try {
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            await navigator.clipboard.writeText(res.link);
+                            alert("Link nusxalandi!");
+                        } else {
+                            throw new Error();
+                        }
+                    } catch(e) {
+                        prompt("Nusxalash uchun havolani oling:", res.link);
+                    }
+                };
+
+                const btnSms = document.getElementById('btn-sms');
+                if (phone) {
+                    btnSms.href = `sms:${phone}?body=${encodeURIComponent(res.link)}`;
+                    btnSms.classList.remove('hidden');
+                } else {
+                    btnSms.classList.add('hidden');
+                }
+
+                document.getElementById('qrcode').innerHTML = '';
+                new QRCode(document.getElementById('qrcode'), {text: res.link, width: 260, height: 260});
+
+                pollData();
+            } catch(e) {}
+        });
+
+        async function pollData() {
+            try {
+                calls = await apiRequest('/api/calls', {}, false);
+                brigades = await apiRequest('/api/brigades', {}, false);
+                document.getElementById('top-error').classList.add('hidden');
+                renderList();
+                if (selectedCallId) updateDetails(calls.find(c => c.id === selectedCallId));
+            } catch(e) {
+                const errDiv = document.getElementById('top-error');
+                errDiv.classList.remove('hidden');
+                if (e.status === 401) {
+                    errDiv.textContent = "PIN noto'g'ri yoki kiritilmagan";
+                } else {
+                    errDiv.textContent = "Ulanish xatosi";
+                }
+            }
+        }
+        setInterval(pollData, 3000);
+        pollData();
+
+        function renderList() {
+            const list = document.getElementById('calls-list');
+            list.innerHTML = '';
+            calls.forEach(c => {
+                const div = document.createElement('div');
+                div.className = `card ${c.id === selectedCallId ? 'active' : ''}`;
+                div.onclick = () => selectCall(c.id);
+
+                const strong = document.createElement('strong');
+                strong.textContent = `Chaqiruv #${c.display_no} `;
+                div.appendChild(strong);
+
+                const badge = document.createElement('span');
+                badge.className = `badge ${c.status}`;
+                badge.textContent = statusNames[c.status] || c.status;
+                div.appendChild(badge);
+
+                div.appendChild(document.createElement('br'));
+
+                const small = document.createElement('small');
+                small.textContent = new Date(c.created_at).toLocaleTimeString();
+                div.appendChild(small);
+
+                list.appendChild(div);
+            });
+        }
+
+        function selectCall(id) {
+            selectedCallId = id;
+            driverWasPresent = false;
+            renderList();
+            document.getElementById('no-call-selected').classList.add('hidden');
+            document.getElementById('call-details').classList.remove('hidden');
+            const call = calls.find(c => c.id === id);
+            updateDetails(call, true);
+        }
+
+        function updateDetails(call, isSelect = false) {
+            if (!call) return;
+            document.getElementById('cd-title').textContent = `Chaqiruv #${call.display_no}`;
+
+            const cdInfo = document.getElementById('cd-info');
+            cdInfo.innerHTML = '';
+            const addInfo = (label, val) => {
+                if (val !== null && val !== undefined && val !== '') {
+                    const div = document.createElement('div');
+                    const b = document.createElement('b');
+                    b.textContent = label + ": ";
+                    div.appendChild(b);
+                    div.appendChild(document.createTextNode(val));
+                    cdInfo.appendChild(div);
+                }
+            };
+            addInfo("Holat", statusNames[call.status] || call.status);
+            addInfo("Telefon", call.phone);
+            addInfo("Manzil (matn)", call.address_text);
+
+            if (call.lat && call.address_label && call.address_label !== call.address_text) {
+                addInfo("Manzil (GPS)", call.address_label);
+            }
+
+            if (call.route_distance_m !== null && call.route_distance_m !== undefined) {
+                addInfo("Masofa", (call.route_distance_m/1000).toFixed(1) + " km");
+            }
+
+            const dispatchArea = document.getElementById('dispatch-area');
+            const sel = document.getElementById('brigade-select');
+
+            if (call.status === 'located') {
+                dispatchArea.classList.remove('hidden');
+                const curBrigadesStr = JSON.stringify(brigades.map(b=>b.id));
+                if (curBrigadesStr !== prevBrigadesStr) {
+                    const prevVal = sel.value;
+                    sel.innerHTML = '';
+                    if (brigades.length === 0) {
+                        sel.innerHTML = '<option value="">Onlayn brigada yo\'q</option>';
+                        document.getElementById('btn-dispatch').disabled = true;
+                    } else {
+                        brigades.forEach(b => {
+                            const opt = document.createElement('option');
+                            opt.value = b.id;
+                            opt.textContent = b.name;
+                            sel.appendChild(opt);
+                        });
+                        document.getElementById('btn-dispatch').disabled = false;
+                        if (prevVal) sel.value = prevVal;
+                    }
+                    prevBrigadesStr = curBrigadesStr;
+                }
+            } else {
+                dispatchArea.classList.add('hidden');
+            }
+
+            const btnClose = document.getElementById('btn-close');
+            if (call.status !== 'closed') {
+                btnClose.classList.remove('hidden');
+            } else {
+                btnClose.classList.add('hidden');
+            }
+
+            if (!call.lat || !call.lng) {
+                if (patientMarker) { map.removeLayer(patientMarker); patientMarker = null; }
+                if (driverMarker) { map.removeLayer(driverMarker); driverMarker = null; }
+                if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+                return;
+            }
+
+            if (!map) {
+                map = L.map('map').setView([call.lat, call.lng], 13);
+                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '&copy; OpenStreetMap contributors'}).addTo(map);
+                patientMarker = L.marker([call.lat, call.lng]).bindPopup("Bemor (GPS)").addTo(map);
+            } else {
+                if (!patientMarker) {
+                    patientMarker = L.marker([call.lat, call.lng]).bindPopup("Bemor (GPS)").addTo(map);
+                } else {
+                    patientMarker.setLatLng([call.lat, call.lng]);
+                }
+            }
+
+            if (isSelect) {
+                map.setView([call.lat, call.lng]);
+            }
+
+            let newlyDriver = false;
+            if (call.driver_lat && call.driver_lng) {
+                if (!driverMarker) {
+                    newlyDriver = true;
+                    driverMarker = L.marker([call.driver_lat, call.driver_lng], {
+                        icon: L.icon({iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png', className: 'd-icon', iconAnchor: [12,41]})
+                    }).bindPopup("Brigada").addTo(map);
+                    document.querySelector('.d-icon').style.filter = 'hue-rotate(120deg)';
+                } else {
+                    driverMarker.setLatLng([call.driver_lat, call.driver_lng]);
+                }
+                driverWasPresent = true;
+            } else if (driverMarker) {
+                map.removeLayer(driverMarker);
+                driverMarker = null;
+                driverWasPresent = false;
+            }
+
+            if (call.route_geometry) {
+                if (!routeLayer) {
+                    routeLayer = L.geoJSON(call.route_geometry, {style: {color: 'blue'}}).addTo(map);
+                } else {
+                    routeLayer.clearLayers();
+                    routeLayer.addData(call.route_geometry);
+                }
+            } else if (routeLayer) {
+                map.removeLayer(routeLayer);
+                routeLayer = null;
+            }
+
+            if (newlyDriver || (isSelect && driverMarker)) {
+                const bounds = L.latLngBounds([ [call.lat, call.lng], [call.driver_lat, call.driver_lng] ]);
+                map.fitBounds(bounds, {padding:[20,20]});
+            }
+        }
+
+        document.getElementById('btn-dispatch').addEventListener('click', async () => {
+            const bid = document.getElementById('brigade-select').value;
+            if (!bid) return;
+            try {
+                await apiRequest(`/api/calls/${selectedCallId}/dispatch`, {
+                    method: 'POST', body: JSON.stringify({brigade_id: parseInt(bid)})
+                }, true);
+                pollData();
+            } catch(e) {}
+        });
+
+        document.getElementById('btn-close').addEventListener('click', async () => {
+            try {
+                await apiRequest(`/api/calls/${selectedCallId}/close`, {method: 'POST'}, true);
+                pollData();
+            } catch(e) {}
+        });
+    </script>
+</body>
 </html>

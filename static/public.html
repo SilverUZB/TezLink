@@ -1,118 +1,227 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="uz">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TezLink | Yordam chaqiruvi</title>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tez yordam chaqiruvi</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
     <style>
-      body {
-        max-width: 36rem;
-        margin: 3rem auto;
-        padding: 0 1rem;
-        color: #172033;
-        font: 1rem/1.5 system-ui, sans-serif;
-      }
-      main {
-        padding: 1.5rem;
-        border: 1px solid #dce2ea;
-        border-radius: 1rem;
-      }
-      button {
-        padding: 0.75rem 1rem;
-        border: 0;
-        border-radius: 0.5rem;
-        background: #c62828;
-        color: white;
-        font: inherit;
-        cursor: pointer;
-      }
-      button:disabled {
-        cursor: wait;
-        opacity: 0.65;
-      }
-      #message {
-        min-height: 1.5rem;
-      }
+        body { font-family: sans-serif; margin: 0; padding: 0; background: #f9f9f9; text-align: center; display: flex; flex-direction: column; height: 100vh; }
+        header { background: #d9534f; color: white; padding: 15px; font-size: 1.2rem; }
+        #content { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+        .btn-large { background: #d9534f; color: white; border: none; padding: 20px 40px; font-size: 1.5rem; border-radius: 10px; cursor: pointer; box-shadow: 0 4px 6px rgba(0,0,0,0.2); width: 100%; max-width: 400px; margin-bottom: 20px; }
+        .btn-large:active { transform: scale(0.98); }
+        .btn-large:disabled { opacity: 0.6; cursor: not-allowed; }
+        #map { width: 100%; height: 100%; min-height: 300px; display: none; }
+        #status-info { background: white; padding: 15px; margin-bottom: 10px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); width: 100%; max-width: 500px; box-sizing: border-box; }
+        .error { color: #d9534f; margin-top: 10px; font-weight: bold; }
     </style>
-  </head>
-  <body>
-    <main>
-      <h1>Yordam chaqiruvi</h1>
-      <p id="message" role="status" aria-live="polite">Murojaat tekshirilmoqda...</p>
-      <p id="address"></p>
-      <button id="share-location" type="button" hidden>Joylashuvimni yuborish</button>
-    </main>
+</head>
+<body>
+    <header>103 Tez Yordam</header>
+    <div id="content">
+        <div id="status-info">Holat tekshirilmoqda...</div>
+        <button id="send-location" class="btn-large" style="display: none;">Joylashuvimni yuborish</button>
+        <div id="error-msg" class="error"></div>
+        <div id="map-container" style="width:100%; flex:1; display:flex; flex-direction:column;">
+            <div id="map"></div>
+        </div>
+    </div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
     <script>
-      const token = window.location.pathname.split("/").filter(Boolean).at(-1);
-      const message = document.querySelector("#message");
-      const address = document.querySelector("#address");
-      const locationButton = document.querySelector("#share-location");
-      const statusLabels = {
-        waiting: "Joylashuvingiz kutilmoqda.",
-        located: "Joylashuvingiz qabul qilindi. Dispetcher brigada yuboradi.",
-        sent: "Brigada sizga yuborildi.",
-        accepted: "Brigada chaqiruvni qabul qildi va yo‘lda.",
-        arrived: "Brigada yetib keldi.",
-        closed: "Murojaat yopilgan."
-      };
-      let refreshTimer;
+        const token = window.location.pathname.split('/').pop();
+        const apiBase = `/api/p/${token}`;
 
-      async function loadStatus() {
-        const response = await fetch(`/api/p/${encodeURIComponent(token)}/status`);
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.detail || "Murojaat ma’lumotini olib bo‘lmadi.");
-        }
-        message.textContent = statusLabels[data.status] || `Murojaat holati: ${data.status}`;
-        address.textContent = data.address_label ? `Manzil: ${data.address_label}` : "";
-        locationButton.hidden = data.status !== "waiting";
-        if (data.status === "closed" && refreshTimer) {
-          clearInterval(refreshTimer);
-        }
-      }
+        let map, patientMarker, driverMarker, routeLayer;
+        let firstRouteArrival = true;
+        const statusInfo = document.getElementById('status-info');
+        const sendBtn = document.getElementById('send-location');
+        const errorMsg = document.getElementById('error-msg');
+        const mapDiv = document.getElementById('map');
 
-      locationButton.addEventListener("click", () => {
-        if (!navigator.geolocation) {
-          message.textContent = "Brauzeringiz joylashuvni aniqlashni qo‘llab-quvvatlamaydi.";
-          return;
-        }
-        locationButton.disabled = true;
-        message.textContent = "Joylashuv aniqlanmoqda...";
-        navigator.geolocation.getCurrentPosition(async (position) => {
-          try {
-            const response = await fetch(`/api/p/${encodeURIComponent(token)}/location`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                lat: position.coords.latitude,
-                lng: position.coords.longitude,
-                accuracy: position.coords.accuracy
-              })
-            });
-            const data = await response.json();
-            if (!response.ok) {
-              throw new Error(data.detail || "Joylashuvni yuborib bo‘lmadi.");
+        const statuses = {
+            'waiting': 'Joylashuv kutilmoqda',
+            'located': 'Brigada tayinlanmoqda',
+            'sent': 'Brigada tayinlanmoqda',
+            'accepted': 'Brigada yo\'lga chiqdi',
+            'arrived': 'Brigada yetib keldi',
+            'closed': 'Chaqiruv yakunlandi'
+        };
+
+        async function fetchStatus() {
+            try {
+                const res = await fetch(`${apiBase}/status`);
+                if (!res.ok) {
+                    if (res.status === 404) throw new Error("404");
+                    if (res.status === 409) throw new Error("Havola ishlatilgan yoki muddati tugagan");
+                    throw new Error("Tarmoq xatosi yoki ulanish uzildi. Qayta urinilmoqda...");
+                }
+                return await res.json();
+            } catch (e) {
+                if (e.message === "404") {
+                    showError("Havola topilmadi");
+                    return "STOP";
+                }
+                showError(e.message);
+                return null;
             }
-            await loadStatus();
-          } catch (error) {
-            message.textContent = error.message;
-            locationButton.disabled = false;
-          }
-        }, (error) => {
-          message.textContent = `Joylashuv olinmadi: ${error.message}`;
-          locationButton.disabled = false;
-        }, { enableHighAccuracy: true, timeout: 15000 });
-      });
+        }
 
-      loadStatus().catch((error) => {
-        message.textContent = error.message;
-        locationButton.hidden = true;
-      });
-      refreshTimer = setInterval(() => {
-        loadStatus().catch((error) => {
-          message.textContent = error.message;
+        function showError(msg) {
+            errorMsg.textContent = msg;
+        }
+
+        function initMap(lat, lng) {
+            if (!map) {
+                mapDiv.style.display = 'block';
+                map = L.map('map').setView([lat, lng], 13);
+                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '&copy; OpenStreetMap contributors'
+                }).addTo(map);
+                patientMarker = L.marker([lat, lng]).addTo(map).bindPopup("Sizning joylashuvingiz");
+            }
+        }
+
+        function updateMap(data) {
+            initMap(data.lat, data.lng);
+            if (data.driver_lat && data.driver_lng) {
+                if (!driverMarker) {
+                    driverMarker = L.marker([data.driver_lat, data.driver_lng], {
+                        icon: L.icon({
+                            iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+                            className: 'driver-icon',
+                            iconAnchor: [12, 41]
+                        })
+                    }).addTo(map);
+                    document.querySelector('.driver-icon').style.filter = 'hue-rotate(120deg)';
+                } else {
+                    driverMarker.setLatLng([data.driver_lat, data.driver_lng]);
+                }
+            }
+            if (data.route_geometry) {
+                if (!routeLayer) {
+                    routeLayer = L.geoJSON(data.route_geometry, {style: {color: 'blue', weight: 4}}).addTo(map);
+                } else {
+                    routeLayer.clearLayers();
+                    routeLayer.addData(data.route_geometry);
+                }
+
+                if (firstRouteArrival) {
+                    map.fitBounds(routeLayer.getBounds(), {padding: [20, 20]});
+                    firstRouteArrival = false;
+                }
+            }
+
+            if (data.driver_lat && data.driver_lng) {
+                let dl = L.latLng(data.driver_lat, data.driver_lng);
+                if (map && !map.getBounds().contains(dl)) {
+                    map.setView(dl);
+                }
+            }
+        }
+
+        function formatTimeAgo(isoString) {
+            if (!isoString) return '';
+            const diff = Math.floor((new Date() - new Date(isoString)) / 1000);
+            return diff >= 0 ? `${diff} soniya oldin` : 'hozir';
+        }
+
+        async function processStatus(data) {
+            if (!data) return;
+            if (data.status) showError("");
+
+            let infoText = `<h3>${statuses[data.status] || data.status}</h3>`;
+
+            if (data.status === 'waiting') {
+                statusInfo.innerHTML = "Joylashuvingizni yuborish orqali tez yordamni chaqiring.";
+                sendBtn.style.display = 'block';
+                return;
+            }
+
+            sendBtn.style.display = 'none';
+
+            if (data.status === 'closed') {
+                statusInfo.innerHTML = "<h3>Chaqiruv yakunlandi</h3>";
+                mapDiv.style.display = 'none';
+                return;
+            }
+
+            if (data.status === 'accepted') {
+                if (data.route_distance_m !== null && data.route_distance_m !== undefined) {
+                    let dist = data.route_distance_m;
+                    let distText = dist < 1000 ? `${Math.round(dist)} m` : `${(dist / 1000).toFixed(1)} km`;
+                    infoText += `<p>Masofa: <b>${distText}</b></p>`;
+                }
+            }
+            if (data.status === 'accepted' || data.status === 'arrived') {
+                if (data.driver_updated_at) {
+                    infoText += `<p>Oxirgi yangilanish: ${formatTimeAgo(data.driver_updated_at)}</p>`;
+                }
+            }
+
+            statusInfo.innerHTML = infoText;
+            updateMap(data);
+        }
+
+        async function pollStatus() {
+            const data = await fetchStatus();
+            if (data === "STOP") return;
+            if (data) processStatus(data);
+
+            if (!data || data.status !== 'closed') {
+                setTimeout(pollStatus, 3000);
+            }
+        }
+
+        sendBtn.addEventListener('click', () => {
+            if (!navigator.geolocation) {
+                showError("Qurilmangizda GPS yo'q. Manzilni dispetcherga aytib bering.");
+                return;
+            }
+            sendBtn.disabled = true;
+            sendBtn.textContent = "Yuborilmoqda...";
+
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+                try {
+                    const res = await fetch(`${apiBase}/location`, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                            lat: pos.coords.latitude,
+                            lng: pos.coords.longitude,
+                            accuracy: pos.coords.accuracy
+                        })
+                    });
+                    if (!res.ok) {
+                        if (res.status === 409) throw new Error("409");
+                        throw new Error();
+                    }
+                    showError("");
+
+                    const data = await fetchStatus();
+                    if (data && data !== "STOP") processStatus(data);
+                } catch (e) {
+                    if (e.message === "409") {
+                        showError("Havola ishlatilgan yoki muddati tugagan");
+                        // leave button disabled
+                    } else {
+                        showError("Joylashuvni yuborishda xatolik. Qayta urinib ko'ring.");
+                        sendBtn.disabled = false;
+                        sendBtn.textContent = "Joylashuvimni yuborish";
+                    }
+                }
+            }, (err) => {
+                if (err.code === err.TIMEOUT) {
+                    showError("Joylashuv aniqlanmadi, qayta urinib ko'ring.");
+                } else {
+                    showError("Joylashuvni aniqlashda xato: ruxsat rad etilgan yoki tizim xatosi.");
+                }
+                sendBtn.disabled = false;
+                sendBtn.textContent = "Joylashuvimni qayta urinib yuborish";
+            }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
         });
-      }, 5000);
+
+        pollStatus();
     </script>
-  </body>
+</body>
 </html>

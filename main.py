@@ -221,8 +221,8 @@ def reverse_geocode(lat: float, lng: float) -> str:
         return ""
 
 
-def save_reverse_geocode(call_id: int, lat: float, lng: float, fallback_label: Optional[str]) -> None:
-    address_label = reverse_geocode(lat, lng) or fallback_label
+def save_reverse_geocode(call_id: int, lat: float, lng: float) -> None:
+    address_label = reverse_geocode(lat, lng) or None
     conn = get_db()
     try:
         conn.execute(
@@ -289,9 +289,9 @@ def create_call(payload: CallCreateRequest, x_role_pin: Optional[str] = Header(N
                 display_no, token, phone, address_text, address_label, status,
                 brigade_id, lat, lng, accuracy, created_at, located_at, expires_at,
                 driver_lat, driver_lng, driver_updated_at, route_distance_m, route_geometry
-            ) VALUES (?, ?, ?, ?, ?, 'waiting', NULL, NULL, NULL, NULL, ?, NULL, ?, NULL, NULL, NULL, NULL, NULL)
+            ) VALUES (?, ?, ?, ?, NULL, 'waiting', NULL, NULL, NULL, NULL, ?, NULL, ?, NULL, NULL, NULL, NULL, NULL)
             """,
-            (display_no, token, phone, address_text, address_text, fmt_dt(now), fmt_dt(expires_at)),
+            (display_no, token, phone, address_text, fmt_dt(now), fmt_dt(expires_at)),
         )
         conn.commit()
         call_id = int(cursor.lastrowid)
@@ -346,7 +346,6 @@ def update_public_location(
             int(call["id"]),
             float(payload.lat),
             float(payload.lng),
-            call["address_text"],
         )
         conn.execute(
             "UPDATE calls SET lat = ?, lng = ?, accuracy = ?, address_label = NULL, status = 'located', located_at = ? WHERE id = ?",
