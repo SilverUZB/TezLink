@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="container">
+  <h2>Dispatcher paneli</h2>
+
+  <div class="cards">
+    <div class="card"><span>Jami chaqiruvlar</span><strong>{{ rides|length }}</strong></div>
+    <div class="card"><span>Faol haydovchilar</span><strong>{{ drivers|length }}</strong></div>
+    <div class="card"><span>Muassasalar</span><strong>{{ facilities|length }}</strong></div>
+  </div>
+
+  <section class="panel">
+    <h3>Yangi chaqiruv yaratish</h3>
+    <form method="post" action="{{ url_for('create_ride') }}" class="ride-form">
+      <input type="text" name="patient_name" placeholder="Bemor ismi" required>
+      <input type="number" step="any" name="pickup_lat" placeholder="Pickup lat" required>
+      <input type="number" step="any" name="pickup_lon" placeholder="Pickup lon" required>
+      <input type="number" step="any" name="dropoff_lat" placeholder="Dropoff lat" required>
+      <input type="number" step="any" name="dropoff_lon" placeholder="Dropoff lon" required>
+      <select name="priority">
+        <option value="normal">Normal</option>
+        <option value="urgent">Urgent</option>
+        <option value="critical">Critical</option>
+      </select>
+      <select name="assigned_driver_id">
+        <option value="">Haydovchi tanlang</option>
+        {% for driver in drivers %}
+        <option value="{{ driver['id'] }}">{{ driver['username'] }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Saqlash</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h3>Chaqiruvlar ro'yxati</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Bemor</th>
+          <th>Status</th>
+          <th>Prioritet</th>
+          <th>Haydovchi</th>
+          <th>Harakat</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ride in rides %}
+        <tr>
+          <td>{{ ride['patient_name'] }}</td>
+          <td>{{ ride['status'] }}</td>
+          <td>{{ ride['priority'] }}</td>
+          <td>{{ ride['driver_name'] or 'Yaratilmagan' }}</td>
+          <td>
+            <a href="{{ url_for('assign_nearest', ride_id=ride['id']) }}">Eng yaqinini tayinlash</a>
+            |
+            <a href="{{ url_for('ride_eta', ride_id=ride['id']) }}">ETA</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

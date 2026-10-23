@@ -4,7 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Tez yordam chaqiruvi</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+    <link rel="stylesheet" href="/static/style.css" />
     <style>
         body { font-family: sans-serif; margin: 0; padding: 0; background: #f9f9f9; text-align: center; display: flex; flex-direction: column; height: 100vh; }
         header { background: #d9534f; color: white; padding: 15px; font-size: 1.2rem; }
@@ -17,8 +19,13 @@
         .error { color: #d9534f; margin-top: 10px; font-weight: bold; }
     </style>
 </head>
-<body>
-    <header>103 Tez Yordam</header>
+<body class="page-public">
+    <header>
+        <a class="brand" href="/">
+            <span class="brand-badge" aria-hidden="true">103</span>
+            <span>TezLink · Tez yordam</span>
+        </a>
+    </header>
     <div id="content">
         <div id="status-info">Holat tekshirilmoqda...</div>
         <button id="send-location" class="btn-large" style="display: none;">Joylashuvimni yuborish</button>
@@ -53,13 +60,17 @@
                 const res = await fetch(`${apiBase}/status`);
                 if (!res.ok) {
                     if (res.status === 404) throw new Error("404");
-                    if (res.status === 409) throw new Error("Havola ishlatilgan yoki muddati tugagan");
+                    if (res.status === 409) throw new Error("409");
                     throw new Error("Tarmoq xatosi yoki ulanish uzildi. Qayta urinilmoqda...");
                 }
                 return await res.json();
             } catch (e) {
                 if (e.message === "404") {
                     showError("Havola topilmadi");
+                    return "STOP";
+                }
+                if (e.message === "409") {
+                    showError("Havola ishlatilgan yoki muddati tugagan");
                     return "STOP";
                 }
                 showError(e.message);

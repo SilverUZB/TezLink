@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="auth-box">
+  <h1>TezLink MVP</h1>
+  <p>Haydovchi yoki dispetcher sifatida kiring</p>
+  <form method="post">
+    <label>Login</label>
+    <input type="text" name="username" value="dispatcher" required>
+
+    <label>Parol</label>
+    <input type="password" name="password" value="admin123" required>
+
+    <button type="submit">Kirish</button>
+  </form>
+
+  <div class="demo-accounts">
+    <strong>Demo hisoblari:</strong>
+    <ul>
+      <li>dispatcher / admin123</li>
+      <li>driver1 / driver123</li>
+      <li>driver2 / driver456</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}

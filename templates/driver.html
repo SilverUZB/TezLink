@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="container">
+  <h2>Haydovchi paneli</h2>
+  <div class="cards">
+    <div class="card"><span>Ushlab olingan</span><strong>{{ rides|length }}</strong></div>
+    <div class="card"><span>Holat</span><strong>Online</strong></div>
+  </div>
+
+  <section class="panel">
+    <h3>Ushlangan chaqiruvlar</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Bemor</th>
+          <th>Status</th>
+          <th>Harakat</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ride in rides %}
+        <tr>
+          <td>{{ ride['patient_name'] }}</td>
+          <td>{{ ride['status'] }}</td>
+          <td>
+            <form method="post" action="{{ url_for('update_status', ride_id=ride['id']) }}">
+              <select name="status">
+                <option value="assigned" {% if ride['status'] == 'assigned' %}selected{% endif %}>Assigned</option>
+                <option value="picked_up" {% if ride['status'] == 'picked_up' %}selected{% endif %}>Picked up</option>
+                <option value="arrived" {% if ride['status'] == 'arrived' %}selected{% endif %}>Arrived</option>
+                <option value="completed" {% if ride['status'] == 'completed' %}selected{% endif %}>Completed</option>
+              </select>
+              <button type="submit">Yangilash</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

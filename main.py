@@ -10,9 +10,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, Optional
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, status
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -235,10 +236,21 @@ def save_reverse_geocode(call_id: int, lat: float, lng: float) -> None:
 
 
 def haversine_distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
+    for name, value in (("lat1", lat1), ("lng1", lng1), ("lat2", lat2), ("lng2", lng2)):
+        if isinstance(value, bool):
+            raise ValueError(f"{name} must be a real number")
+        try:
+            float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be a real number") from exc
+
+    validate_lat_lng(float(lat1), float(lng1))
+    validate_lat_lng(float(lat2), float(lng2))
+
     earth_radius_m = 6_371_000
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    delta_phi = math.radians(lat2 - lat1)
-    delta_lambda = math.radians(lng2 - lng1)
+    phi1, phi2 = math.radians(float(lat1)), math.radians(float(lat2))
+    delta_phi = math.radians(float(lat2) - float(lat1))
+    delta_lambda = math.radians(float(lng2) - float(lng1))
     value = (
         math.sin(delta_phi / 2) ** 2
         + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
@@ -271,7 +283,11 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.post("/api/calls")
-def create_call(payload: CallCreateRequest, x_role_pin: Optional[str] = Header(None, alias="X-Role-Pin")) -> Dict[str, Any]:
+def create_call(
+    payload: CallCreateRequest,
+    request: Request,
+    x_role_pin: Optional[str] = Header(None, alias="X-Role-Pin"),
+) -> Dict[str, Any]:
     role_pin_required("dispatcher", x_role_pin)
     validate_phone(payload.phone)
     phone = payload.phone.strip() if payload.phone else None
@@ -298,7 +314,14 @@ def create_call(payload: CallCreateRequest, x_role_pin: Optional[str] = Header(N
     finally:
         conn.close()
 
-    return {"id": call_id, "display_no": display_no, "token": token, "link": f"{BASE_URL.rstrip('/')}/p/{token}"}
+    origin = request.headers.get("origin", "").rstrip("/")
+    if origin:
+        parsed_origin = urlsplit(origin)
+        if parsed_origin.scheme not in ("http", "https") or not parsed_origin.netloc or parsed_origin.path:
+            origin = ""
+    if not origin:
+        origin = BASE_URL.rstrip("/")
+    return {"id": call_id, "display_no": display_no, "token": token, "link": f"{origin}/p/{token}"}
 
 
 @app.get("/api/calls")
@@ -405,6 +428,12 @@ def brigade_login(payload: BrigadeLoginRequest, x_role_pin: Optional[str] = Head
     finally:
         conn.close()
     return {"brigade_id": brigade_id}
+
+
+@app.post("/api/brigades/auth")
+def brigade_auth(x_role_pin: Optional[str] = Header(None, alias="X-Role-Pin")) -> Dict[str, bool]:
+    role_pin_required("driver", x_role_pin)
+    return {"authenticated": True}
 
 
 @app.post("/api/brigades/{brigade_id}/ping")

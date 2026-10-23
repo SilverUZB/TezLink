@@ -4,7 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dispetcher - TezLink</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+    <link rel="stylesheet" href="/static/style.css" />
     <style>
         body { font-family: sans-serif; margin: 0; padding: 0; background: #f4f4f9; display: flex; flex-direction: column; height: 100vh; }
         header { background: #007bff; color: white; padding: 15px; display: flex; justify-content: space-between; align-items: center; }
@@ -34,13 +36,27 @@
         #top-error { background: #d9534f; color: white; padding: 10px; text-align: center; font-weight: bold; }
     </style>
 </head>
-<body>
+<body class="page-dispatcher">
+    <main id="auth-screen" class="auth-screen">
+        <a class="brand auth-brand" href="/">
+            <span class="brand-badge" aria-hidden="true">103</span>
+            <span>TezLink <span class="brand-number">103</span></span>
+        </a>
+        <form id="auth-form" class="auth-card">
+            <h1>Dispetcher paneli</h1>
+            <p>Panelga kirish uchun dispetcher PIN kodini kiriting.</p>
+            <label for="d-pin">Dispetcher PIN</label>
+            <input type="password" id="d-pin" inputmode="numeric" autocomplete="one-time-code" required autofocus aria-describedby="auth-error">
+            <button id="auth-submit" type="submit">Kirish</button>
+            <p id="auth-error" class="auth-error hidden" role="alert" aria-live="polite"></p>
+        </form>
+    </main>
     <div id="top-error" class="hidden"></div>
     <header>
-        <div style="font-size:1.2rem; font-weight:bold;">Dispetcher Paneli</div>
-        <div>
-            <input type="password" id="d-pin" placeholder="PIN" style="width:100px; margin:0; padding:5px;">
-        </div>
+        <a class="brand" href="/">
+            <span class="brand-badge" aria-hidden="true">103</span>
+            <span>TezLink <span class="brand-number">103</span> · Dispetcher</span>
+        </a>
     </header>
     <div class="container">
         <div class="panel left-panel">
@@ -85,8 +101,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script>
         const pinInput = document.getElementById('d-pin');
-        pinInput.value = sessionStorage.getItem('X-Role-Pin') || '';
-        pinInput.addEventListener('change', () => sessionStorage.setItem('X-Role-Pin', pinInput.value));
+        const authError = document.getElementById('auth-error');
+        const authButton = document.getElementById('auth-submit');
+        sessionStorage.removeItem('X-Role-Pin');
 
         let calls = [];
         let brigades = [];
@@ -94,6 +111,7 @@
         let map, patientMarker, driverMarker, routeLayer;
         let prevBrigadesStr = '';
         let driverWasPresent = false;
+        let pollTimer = null;
 
         const statusNames = {
             'waiting': 'Link kutilmoqda',
@@ -173,14 +191,51 @@
                 const errDiv = document.getElementById('top-error');
                 errDiv.classList.remove('hidden');
                 if (e.status === 401) {
-                    errDiv.textContent = "PIN noto'g'ri yoki kiritilmagan";
+                    sessionStorage.removeItem('X-Role-Pin');
+                    document.body.classList.remove('is-authenticated');
+                    if (pollTimer) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                    }
+                    pinInput.value = '';
+                    authError.textContent = "PIN muddati tugadi yoki noto'g'ri. Qayta kiriting.";
+                    authError.classList.remove('hidden');
+                    pinInput.focus();
                 } else {
                     errDiv.textContent = "Ulanish xatosi";
                 }
             }
         }
-        setInterval(pollData, 3000);
-        pollData();
+
+        document.getElementById('auth-form').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const pin = pinInput.value.trim();
+            if (!pin) return;
+            authButton.disabled = true;
+            authError.classList.add('hidden');
+            try {
+                const response = await fetch('/api/calls', {headers: {'X-Role-Pin': pin}});
+                if (!response.ok) {
+                    if (response.status === 401) throw new Error("PIN noto'g'ri. Qayta urinib ko'ring.");
+                    throw new Error(`Ulanish xatosi (${response.status}). Qayta urinib ko'ring.`);
+                }
+                await response.json();
+                sessionStorage.setItem('X-Role-Pin', pin);
+                document.body.classList.add('is-authenticated');
+                document.getElementById('top-error').classList.add('hidden');
+                pinInput.value = '';
+                await pollData();
+                if (document.body.classList.contains('is-authenticated') && !pollTimer) {
+                    pollTimer = setInterval(pollData, 3000);
+                }
+            } catch (error) {
+                authError.textContent = error.message || 'Tizimga kirib bo‘lmadi. Qayta urinib ko‘ring.';
+                authError.classList.remove('hidden');
+                pinInput.focus();
+            } finally {
+                authButton.disabled = false;
+            }
+        });
 
         function renderList() {
             const list = document.getElementById('calls-list');

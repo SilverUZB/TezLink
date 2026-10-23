@@ -4,7 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Haydovchi - TezLink</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+    <link rel="stylesheet" href="/static/style.css" />
     <style>
         body { font-family: sans-serif; margin: 0; padding: 0; background: #f4f4f9; display: flex; flex-direction: column; height: 100vh; }
         header { background: #28a745; color: white; padding: 15px; font-size: 1.2rem; text-align: center; }
@@ -26,16 +28,28 @@
         #sim-label { position: fixed; top: 10px; right: 10px; background: red; color: white; padding: 5px 10px; font-weight: bold; border-radius: 5px; z-index: 9999; }
     </style>
 </head>
-<body>
+<body class="page-driver">
     <div id="sim-label" class="hidden">SIMULYATSIYA</div>
-    <header>Haydovchi Paneli</header>
+    <header>
+        <a class="brand" href="/">
+            <span class="brand-badge" aria-hidden="true">103</span>
+            <span>TezLink <span class="brand-number">103</span> · Haydovchi</span>
+        </a>
+    </header>
     <div class="container" id="login-screen">
         <div class="card">
-            <h2>Tizimga kirish</h2>
-            <input type="text" id="b-name" placeholder="Brigada nomi">
-            <input type="password" id="b-pin" placeholder="PIN kod (ixtiyoriy)">
-            <button id="btn-login">Kirish</button>
-            <div id="login-error" class="hidden"></div>
+            <h2 id="login-title">PIN kodni kiriting</h2>
+            <form id="pin-form">
+                <label class="sr-only" for="b-pin">Haydovchi PIN kodi</label>
+                <input type="password" id="b-pin" placeholder="Haydovchi PIN kodi" inputmode="numeric" autocomplete="one-time-code" required>
+                <button id="btn-verify-pin" type="submit">PINni tekshirish</button>
+            </form>
+            <form id="login-form" class="hidden">
+                <label class="sr-only" for="b-name">Brigada nomi</label>
+                <input type="text" id="b-name" placeholder="Brigada nomi" autocomplete="organization" required>
+                <button id="btn-login" type="submit">Brigada sifatida kirish</button>
+            </form>
+            <div id="login-error" class="hidden" role="alert" aria-live="polite"></div>
         </div>
     </div>
 
@@ -62,8 +76,10 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
     <script>
-        let brigadeId = sessionStorage.getItem('brigade_id');
-        let pin = sessionStorage.getItem('X-Role-Pin') || '';
+        let brigadeId = null;
+        let pin = '';
+        sessionStorage.removeItem('brigade_id');
+        sessionStorage.removeItem('X-Role-Pin');
         let currentCall = null;
         let currentCallId = null;
         let map, patientMarker, ownMarker, routeLayer;
@@ -116,27 +132,64 @@
             }
         });
 
-        document.getElementById('btn-login').addEventListener('click', async () => {
+        document.getElementById('pin-form').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const pinInput = document.getElementById('b-pin');
+            const candidatePin = pinInput.value.trim();
+            const verifyButton = document.getElementById('btn-verify-pin');
+            const errDiv = document.getElementById('login-error');
+            verifyButton.disabled = true;
+            errDiv.classList.add('hidden');
+            try {
+                pin = candidatePin;
+                await apiRequest('/api/brigades/auth', {method: 'POST'}, false);
+                pinInput.value = '';
+                document.getElementById('pin-form').classList.add('hidden');
+                document.getElementById('login-form').classList.remove('hidden');
+                document.getElementById('login-title').textContent = 'Brigadani tanlang';
+                document.getElementById('b-name').focus();
+            } catch (e) {
+                pin = '';
+                errDiv.textContent = e.message;
+                errDiv.classList.remove('hidden');
+                pinInput.value = '';
+                pinInput.focus();
+            } finally {
+                verifyButton.disabled = false;
+            }
+        });
+
+        document.getElementById('login-form').addEventListener('submit', async (event) => {
+            event.preventDefault();
             const name = document.getElementById('b-name').value;
-            pin = document.getElementById('b-pin').value;
-            sessionStorage.setItem('X-Role-Pin', pin);
+            const loginButton = document.getElementById('btn-login');
+            loginButton.disabled = true;
+            const errDiv = document.getElementById('login-error');
+            errDiv.classList.add('hidden');
             try {
                 const res = await apiRequest('/api/brigades/login', {
                     method: 'POST',
                     body: JSON.stringify({name: name})
                 });
                 brigadeId = res.brigade_id;
+                sessionStorage.setItem('X-Role-Pin', pin);
                 sessionStorage.setItem('brigade_id', brigadeId);
                 initMain();
             } catch (e) {
-                const errDiv = document.getElementById('login-error');
+                if (e.message.includes('PIN')) {
+                    pin = '';
+                    document.getElementById('pin-form').classList.remove('hidden');
+                    document.getElementById('login-form').classList.add('hidden');
+                    document.getElementById('login-title').textContent = 'PIN kodni kiriting';
+                    document.getElementById('b-pin').value = '';
+                    document.getElementById('b-pin').focus();
+                }
                 errDiv.textContent = e.message;
-                errDiv.style.color = "red";
                 errDiv.classList.remove('hidden');
+            } finally {
+                loginButton.disabled = false;
             }
         });
-
-        if (brigadeId) initMain();
 
         function initMain() {
             document.getElementById('login-screen').classList.add('hidden');

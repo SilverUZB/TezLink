@@ -49,7 +49,16 @@ curl -X POST http://127.0.0.1:8000/api/p/<token>/location \
 curl http://127.0.0.1:8000/api/p/<token>/status
 ```
 
-### 5) Brigada login
+### 5) Haydovchi PIN kodini tekshirish
+
+Haydovchi paneli avval PIN kodni alohida tasdiqlaydi; bu so'rov brigada yaratmaydi.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/brigades/auth \
+  -H 'X-Role-Pin: 5678'
+```
+
+### 6) Brigada login
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/brigades/login \
@@ -58,7 +67,7 @@ curl -X POST http://127.0.0.1:8000/api/brigades/login \
   -d '{"name":"Brigade-1"}'
 ```
 
-### 6) Brigada ping
+### 7) Brigada ping
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/brigades/1/ping \
@@ -67,7 +76,7 @@ curl -X POST http://127.0.0.1:8000/api/brigades/1/ping \
   -d '{"lat":41.299999,"lng":69.250000}'
 ```
 
-### 7) Chaqiruvni dispatch qilish
+### 8) Chaqiruvni dispatch qilish
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/calls/1/dispatch \
@@ -76,14 +85,14 @@ curl -X POST http://127.0.0.1:8000/api/calls/1/dispatch \
   -d '{"brigade_id":1}'
 ```
 
-### 8) Chaqiruvni qabul qilish
+### 9) Chaqiruvni qabul qilish
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/calls/1/accept \
   -H 'X-Role-Pin: 5678'
 ```
 
-### 9) Driver lokatsiyasi yangilash
+### 10) Driver lokatsiyasi yangilash
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/calls/1/driver-location \
@@ -92,25 +101,25 @@ curl -X POST http://127.0.0.1:8000/api/calls/1/driver-location \
   -d '{"lat":41.301,"lng":69.245}'
 ```
 
-### 10) Chaqiruvni yetib kelgan deb belgilash
+### 11) Chaqiruvni yetib kelgan deb belgilash
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/calls/1/arrive \
   -H 'X-Role-Pin: 5678'
 ```
 
-### 11) Chaqiruvni yopish
+### 12) Chaqiruvni yopish
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/calls/1/close \
   -H 'X-Role-Pin: 5678'
 ```
 
-## HTML placeholder sahifalar
+## Veb sahifalar
 
-- `/` — rol tanlash
-- `/d` — dispatcher placeholder
-- `/b` — brigade placeholder
-- `/p/{token}` — public token placeholder
+- `/` — bosh sahifa, bo'lim tanlash va chaqiruv tokenini kuzatish
+- `/d` — PIN bilan himoyalangan dispatcher paneli
+- `/b` — avval haydovchi PIN kodi, so'ng brigada nomi bilan kirish
+- `/p/{token}` — token orqali chaqiruv holatini va xaritadagi joylashuvni kuzatish
 
 Barcha sahifalar `static/` papkasi ichida mavjud.
